@@ -25,6 +25,10 @@ package() {
 
 case $cmd in
   sudo)
+    if [[ $1 == pacman && $2 == -R ]]; then
+      [[ $3 == --confirm && $4 == -- && $CASE != removefail ]]
+      exit
+    fi
     if [[ $CASE == changed && $1 == -v ]]; then echo '# changed' >> "$HOME/.cache/apq/demo/PKGBUILD"; fi
     if [[ $1 == -v ]]; then [[ $CASE != noauth ]]; exit; fi
     [[ $1 == pacman && $CASE != installfail ]] ;;
@@ -95,6 +99,18 @@ case $cmd in
           splitup) printf 'client 1-1\nlibdemo 1-1\n' ;;
           *) printf 'demo 1-1\nother 2:1-1\nprivate 1-1\n' ;;
         esac ;;
+      -Rp)
+        [[ $2 == --print-format && $3 == '%n %v' && $4 == -- ]]
+        shift 4
+        case $CASE in
+          blocked) echo 'required by another package'; exit 1 ;;
+          extra) echo 'system 1-1' ;;
+          changedversion) echo 'demo 3-1'; exit ;;
+          incomplete) exit 0 ;;
+        esac
+        for name do
+          if [[ $name == other ]]; then echo 'other 2:1-1'; else echo "$name 1-1"; fi
+        done ;;
       -T)
         dep=${!#}
         [[ $dep == 'local>=1' || -f "$HOME/installed-${dep%%>*}" ]] && exit 0

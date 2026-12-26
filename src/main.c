@@ -92,39 +92,99 @@ bool valid_name(const char *name) {
          !name[strspn(name, allowed)];
 }
 
-static void foreign_packages(json_t *names) {
+static json_t *package_list(char *list) {
+  json_t *names = json_object();
+  char *state;
+  for (char *line = strtok_r(list, "\n", &state); line; line = strtok_r(NULL, "\n", &state)) {
+    char *version = strchr(line, ' ');
+    if (!version || !version[1] || strpbrk(version + 1, " \t\r"))
+      errx(1, "Invalid pacman output");
+    *version++ = '\0';
+    if (!valid_name(line) || json_object_get(names, line) ||
+        json_object_set_new(names, line, json_string(version)))
+      errx(1, "Invalid pacman package entry: %s", line);
+  }
+  return names;
+}
+
+static json_t *foreign_packages(void) {
   char *list;
   // An empty result and a database error both return 1. Only errors print a diagnostic.
   int status = run(COMMAND("pacman", "-Qm"), CAPTURE_BOTH, &list);
   if (status && !(status == 1 && !*list)) errx(1, "pacman -Qm failed: %s", list);
-  char *state;
-  for (char *line = strtok_r(list, "\n", &state); line; line = strtok_r(NULL, "\n", &state)) {
-    char *version = strchr(line, ' ');
-    if (!version || !version[1]) errx(1, "Invalid pacman output");
-    *version++ = '\0';
-    if (!valid_name(line)) errx(1, "Invalid local package name: %s", line);
-    json_object_set_new(names, line, json_string(version));
-  }
+  json_t *names = package_list(list);
   free(list);
+  return names;
+}
+
+static int remove_packages(json_t *names, json_t *packages) {
+  const char *name;
+  json_t *version;
+  json_object_foreach(names, name, version) {
+    if (!json_object_get(packages, name))
+      errx(1, "%s not found in AUR. Removal cancelled.", name);
+  }
+
+  // Check dependencies and refuse any expansion beyond the exact installed targets.
+  char *preview[] = {"pacman", "-Rp", "--print-format", "%n %v", "--"};
+  char *remove[] = {"sudo", "pacman", "-R", "--confirm", "--"};
+  _Static_assert(sizeof(preview) == sizeof(remove), "Target offsets must match");
+  size_t offset = sizeof(preview) / sizeof(*preview);
+  char **cmd = calloc(offset + json_object_size(names) + 1, sizeof(*cmd));
+  if (!cmd) err(1, "calloc");
+  memcpy(cmd, preview, sizeof(preview));
+  json_object_foreach(names, name, version) cmd[offset++] = (char *)name;
+
+  auto_str plan = NULL;
+  int status = run(cmd, CAPTURE, &plan);
+  if (status) {
+    fputs(plan, stderr);
+  } else {
+    json_auto_t *targets = package_list(plan);
+    if (!json_equal(names, targets)) {
+      warnx("Removal plan differs from requested packages. Removal cancelled.");
+      status = 1;
+    } else {
+      memcpy(cmd, remove, sizeof(remove));
+      status = run(cmd, INHERIT, NULL);
+    }
+  }
+  free(cmd);
+  return status != 0;
 }
 
 int main(int argc, char **argv) {
   bool upgrade = argc == 1 || (argc == 2 && !strcmp(argv[1], "-Syu"));
-  json_auto_t *names = json_object();
-  if (upgrade) {
-    foreign_packages(names);
-  } else {
-    if (argc < 3 || strcmp(argv[1], "-S"))
-      errx(1, "Usage: apq [-Syu | -S <package>...]");
+  bool list = argc == 2 && !strcmp(argv[1], "-Q");
+  bool remove = argc >= 3 && !strcmp(argv[1], "-R");
+  bool add = argc >= 3 && !strcmp(argv[1], "-S");
+  if (!upgrade && !list && !remove && !add)
+    errx(1, "Usage: apq [-Syu | -Q | -S <package>... | -R <package>...]");
+
+  json_auto_t *names = (upgrade || list) ? foreign_packages() : json_object();
+  if (add || remove) {
+    json_auto_t *installed = remove ? foreign_packages() : NULL;
     for (int i = 2; i < argc; i++) {
       if (!valid_name(argv[i])) errx(1, "Invalid package name: %s", argv[i]);
-      json_object_set_new(names, argv[i], json_null());
+      json_t *version = remove ? json_object_get(installed, argv[i]) : json_null();
+      if (!version) errx(1, "%s is not an installed foreign package. Removal cancelled.", argv[i]);
+      json_object_set(names, argv[i], version);
     }
   }
 
-  if (setenv("GIT_TERMINAL_PROMPT", "0", 1)) err(1, "setenv");
   json_auto_t *packages = aur_info(names);
   if (!packages) return 1;
+  if (remove) return remove_packages(names, packages);
+  if (list) {
+    const char *name;
+    json_t *version;
+    json_object_foreach(names, name, version)
+      if (json_object_get(packages, name)) printf("%s %s\n", name, json_string_value(version));
+    if (!json_object_size(packages)) puts("No installed packages matched the AUR.");
+    return 0;
+  }
+
+  if (setenv("GIT_TERMINAL_PROMPT", "0", 1)) err(1, "setenv");
   json_auto_t *groups = json_object();
   int failed = 0;
   const char *name, *base;

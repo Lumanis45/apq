@@ -56,6 +56,43 @@ lacks sudo
 for case in database queryfail offline invalid error malformed; do check "$case" 1 -Syu; lacks sudo; done
 check current 0 -Syu
 lacks sudo
+check list 0 -Q
+[[ $(cat "$tmp/out") == $'demo 1-1\nother 2:1-1' ]] || fail 'wrong installed AUR packages'
+lacks sudo
+lacks git
+check empty 0 -Q
+lacks curl
+lacks sudo
+check offline 1 -Q
+lacks sudo
+check badquery 1 -Q demo
+lacks sudo
+
+check remove 0 -R demo
+has 'sudo pacman -R --confirm -- demo'
+lacks '--noconfirm'
+lacks 'arg[]=private'
+lacks git
+check removemulti 0 -R other demo other
+[[ $(grep '^sudo ' "$LOG") == 'sudo pacman -R --confirm -- other demo' ]] || fail 'wrong removal targets'
+check splitup 0 -R client
+has 'sudo pacman -R --confirm -- client'
+lacks 'libdemo'
+lacks 'suite'
+check noargs 1 -R
+lacks sudo
+for name in system private --nodeps ../demo; do
+  check mixed 1 -R demo "$name"
+  lacks sudo
+  lacks 'pacman -Rp'
+done
+for case in database empty offline invalid malformed error blocked extra changedversion incomplete; do
+  check "$case" 1 -R demo
+  lacks sudo
+done
+check removefail 1 -R demo
+has 'sudo pacman -R --confirm -- demo'
+
 check many 0 -Syu
 [[ $(grep -c '^curl ' "$LOG") == 3 ]] || fail 'unexpected batch count'
 lacks sudo
