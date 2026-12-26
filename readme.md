@@ -17,7 +17,7 @@ sudo make uninstall
 ```
 
 ### Base usage
-Install packages: `apq -S package`
-Update packages: `apq OR apq -Syu`
-List installed aur packages: `apq -Q`
-Remove aur packages: `apq -R package`
+Install packages: `apq -S package`  
+Update packages: `apq OR apq -Syu`  
+List installed aur packages: `apq -Q`  
+Remove aur packages: `apq -R package`  
